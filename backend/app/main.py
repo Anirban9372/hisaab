@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from .llm import UnderstandResult, extract, is_demo_mode
 from .pipeline import build_claim
 from .schemas import Claim, PreviewRequest
 from .ui_planner import plan_cards
@@ -31,10 +32,6 @@ class ConfirmRequest(BaseModel):
     excess_handling: Literal["split", "claim_all"]
 
 
-def _is_demo_mode() -> bool:
-    return os.getenv("DEMO_MODE", "0").strip() == "1"
-
-
 def _save_claim(payload: ConfirmRequest, path: Path) -> str:
     """Append a confirmed claim to a JSON file and return its generated id."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,14 +52,23 @@ def _save_claim(payload: ConfirmRequest, path: Path) -> str:
 
 @app.get("/health")
 def health():
-    # Kept as {"ok": True} so locked tests/test_api.py continues to pass;
-    # demo status is exposed at GET /meta.
+    # Kept as {"ok": True} because locked tests/test_api.py asserts that exact dict.
     return {"ok": True}
 
 
 @app.get("/meta")
 def meta():
-    return {"ok": True, "demo": _is_demo_mode()}
+    return {"ok": True, "demo": is_demo_mode()}
+
+
+@app.post("/understand", response_model=UnderstandResult)
+async def understand(
+    images: list[UploadFile] = File(...),
+    transcript: str = Form(""),
+):
+    image_bytes_list = [await img.read() for img in images]
+    result = extract(image_bytes_list, transcript)
+    return result.model_dump(mode="json")
 
 
 @app.post("/claim/preview", response_model=Claim)
