@@ -1,0 +1,32 @@
+{
+  "cards": [
+    {
+      "component": "confirm_card",
+      "props": {
+        "field": "meals_cap",
+        "message": "Meals are Rs 252.00 over the cap. Split the excess?",
+        "actions": ["split", "claim_all"]
+      }
+    },
+    {
+      "component": "claim_summary",
+      "props": {
+        "reimbursable": "1380.00",
+        "excess": "252.00"
+      }
+    },
+    {
+      "component": "settlement_list",
+      "props": {
+        "transfers": [
+          { "from": "Rishan", "to": "me", "amount": "84.00" },
+          { "from": "Sayan", "to": "me", "amount": "84.00" }
+        ]
+      }
+    },
+    {
+      "component": "unknown_widget",
+      "props": {}
+    }
+  ]
+}
