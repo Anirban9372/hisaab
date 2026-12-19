@@ -1,0 +1,3 @@
+{"vendor":"Dinner","category":"meals",
+ "items":[{"name":"Paneer Tikka","amount":"320.00"},{"name":"Chicken Biryani","amount":"380.00"},{"name":"Veg Pulao","amount":"240.00"},{"name":"Butter Naan x4","amount":"200.00"},{"name":"Soft drinks x3","amount":"180.00"}],
+ "taxes":["66.00","66.00"],"printed_total":"1460.00"}

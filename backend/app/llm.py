@@ -42,10 +42,16 @@ def is_demo_mode() -> bool:
     return os.getenv("DEMO_MODE", "0").strip() == "1"
 
 
+def is_cache_first() -> bool:
+    return os.getenv("CACHE_FIRST", "0").strip() == "1"
+
+
 def demo_result() -> UnderstandResult:
     """Return the built-in synthetic fixtures with no network call."""
+    scenario = os.getenv("DEMO_SCENARIO", "").strip().lower()
+    dinner_file = "dinner_bad.json" if scenario == "bad" else "dinner.json"
     dinner = Receipt.model_validate(
-        json.loads((FIXTURES_DIR / "dinner.json").read_text(encoding="utf-8"))
+        json.loads((FIXTURES_DIR / dinner_file).read_text(encoding="utf-8"))
     )
     auto = Receipt.model_validate(
         json.loads((FIXTURES_DIR / "auto.json").read_text(encoding="utf-8"))
@@ -143,6 +149,11 @@ def extract(
 
     prompt = _build_prompt(transcript)
     key = _cache_key(image_bytes_list, prompt)
+
+    if is_cache_first():
+        cached = _read_cache(key)
+        if cached is not None:
+            return cached
 
     model = os.getenv("GEMINI_MODEL", "").strip()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
