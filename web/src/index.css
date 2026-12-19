@@ -186,6 +186,7 @@ body {
   color: var(--text);
   border-radius: 12px;
   padding: 12px 18px;
+  min-height: 48px;
   font-size: 0.98rem;
   font-weight: 600;
   cursor: pointer;
@@ -194,6 +195,12 @@ body {
 
 .btn:hover {
   border-color: var(--accent);
+}
+
+.btn:focus-visible,
+.transcript-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .btn:active {
@@ -350,4 +357,124 @@ body {
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.card-animate {
+  animation: cardIn 0.28s ease-out both;
+  animation-delay: calc(var(--card-index, 0) * 70ms);
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.card-caption {
+  margin: 6px 4px 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.mic-btn-active {
+  border-color: var(--accent);
+  background: rgba(242, 165, 65, 0.2);
+  color: var(--accent);
+  animation: micPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes micPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(242, 165, 65, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(242, 165, 65, 0);
+  }
+}
+
+.progress-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.progress-step.active {
+  color: var(--text);
+  border-color: rgba(242, 165, 65, 0.55);
+}
+
+.progress-step.done {
+  color: var(--ok);
+  border-color: rgba(91, 201, 140, 0.4);
+}
+
+.step-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  flex-shrink: 0;
+}
+
+.progress-step.active .step-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.progress-step.done .step-dot {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.done-summary {
+  margin: 14px 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 480px) {
+  .app {
+    padding: 20px 14px 40px;
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+  .actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-animate,
+  .mic-btn-active,
+  .spinner {
+    animation: none;
+  }
+
+  .btn {
+    transition: none;
+  }
 }

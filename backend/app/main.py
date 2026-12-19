@@ -1,11 +1,14 @@
 import json
 import os
+import threading
+import time
 import uuid
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -17,11 +20,28 @@ from .ui_planner import plan_cards
 load_dotenv()
 
 CLAIMS_PATH = Path(__file__).resolve().parent.parent / "data" / "claims.json"
+_CLAIMS_LOCK = threading.Lock()
+
+MAX_IMAGES = 5
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+RATE_LIMIT_MAX_REQUESTS = 10
+RATE_LIMIT_WINDOW_SECONDS = 60.0
+_RATE_LOCK = threading.Lock()
+_REQUEST_LOG: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _cors_origins() -> list[str]:
+    raw = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or ["http://localhost:5173"]
+
 
 app = FastAPI(title="Hisaab")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -32,22 +52,39 @@ class ConfirmRequest(BaseModel):
     excess_handling: Literal["split", "claim_all"]
 
 
+def _check_rate_limit(client_ip: str) -> None:
+    """Allow at most 10 /understand requests per minute per client IP."""
+    now = time.monotonic()
+    cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+    with _RATE_LOCK:
+        bucket = _REQUEST_LOG[client_ip]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= RATE_LIMIT_MAX_REQUESTS:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please wait a minute and try again.",
+            )
+        bucket.append(now)
+
+
 def _save_claim(payload: ConfirmRequest, path: Path) -> str:
-    """Append a confirmed claim to a JSON file and return its generated id."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing: list[dict] = []
-    if path.exists():
-        existing = json.loads(path.read_text(encoding="utf-8"))
-    claim_id = uuid.uuid4().hex[:8]
-    existing.append(
-        {
-            "id": claim_id,
-            "excess_handling": payload.excess_handling,
-            "claim": payload.claim.model_dump(mode="json"),
-        }
-    )
-    path.write_text(json.dumps(existing, indent=2), encoding="utf-8")
-    return claim_id
+    """Append a confirmed claim to claims.json under a thread lock."""
+    with _CLAIMS_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing: list[dict] = []
+        if path.exists():
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        claim_id = uuid.uuid4().hex[:8]
+        existing.append(
+            {
+                "id": claim_id,
+                "excess_handling": payload.excess_handling,
+                "claim": payload.claim.model_dump(mode="json"),
+            }
+        )
+        path.write_text(json.dumps(existing, indent=2), encoding="utf-8")
+        return claim_id
 
 
 @app.get("/health")
@@ -63,10 +100,35 @@ def meta():
 
 @app.post("/understand", response_model=UnderstandResult)
 async def understand(
+    request: Request,
     images: list[UploadFile] = File(...),
     transcript: str = Form(""),
 ):
-    image_bytes_list = [await img.read() for img in images]
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(client_ip)
+
+    if len(images) > MAX_IMAGES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"At most {MAX_IMAGES} receipt images are allowed.",
+        )
+
+    image_bytes_list: list[bytes] = []
+    for img in images:
+        content_type = (img.content_type or "").split(";")[0].strip().lower()
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=415,
+                detail="Only JPEG, PNG, and WebP images are supported.",
+            )
+        data = await img.read()
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Each receipt image must be 8 MB or smaller.",
+            )
+        image_bytes_list.append(data)
+
     result = extract(image_bytes_list, transcript)
     return result.model_dump(mode="json")
 

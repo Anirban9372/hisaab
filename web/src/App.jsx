@@ -47,6 +47,7 @@ export function App() {
   const isDevPreview = new URLSearchParams(window.location.search).get("dev") === "1";
 
   const [phase, setPhase] = useState("idle"); // idle | working | resolve | done
+  const [progress, setProgress] = useState({ understand: "pending", claimUi: "pending" });
   const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState("");
 
@@ -162,15 +163,19 @@ export function App() {
       return;
     }
     setPhase("working");
+    setProgress({ understand: "active", claimUi: "pending" });
     try {
       const scaledFiles = await Promise.all(files.map(downscaleImage));
       const understood = await understand(scaledFiles, transcript.trim());
+      setProgress({ understand: "done", claimUi: "active" });
+
       const uiResponse = await claimUi({
         receipts: understood.receipts,
         people: understood.people,
         payer: understood.payer,
         cap_per_head: DEFAULT_CAP_PER_HEAD,
       });
+      setProgress({ understand: "done", claimUi: "done" });
 
       const serverCards = Array.isArray(uiResponse.cards) ? uiResponse.cards : [];
       const firstPreview = previews[0]?.url;
@@ -180,10 +185,15 @@ export function App() {
 
       setClaim(uiResponse.claim);
       setCards(nextCards);
-      setSelectedActions(uiResponse.claim?.excess && Number(uiResponse.claim.excess) > 0 ? { meals_cap: "split" } : {});
+      setSelectedActions(
+        uiResponse.claim?.excess && Number(uiResponse.claim.excess) > 0
+          ? { meals_cap: "split" }
+          : {}
+      );
       setPhase("resolve");
     } catch (err) {
       setError(friendlyError(err));
+      setProgress({ understand: "pending", claimUi: "pending" });
       setPhase("idle");
     }
   }
@@ -217,9 +227,12 @@ export function App() {
     setSelectedActions({});
     setSavedId("");
     setError("");
+    setProgress({ understand: "pending", claimUi: "pending" });
     setPhase("idle");
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
+
+  const transfers = Array.isArray(claim?.transfers) ? claim.transfers : [];
 
   return (
     <main className="app">
@@ -227,7 +240,11 @@ export function App() {
         <h1 className="brand">
           Hisaab<span className="brand-dot">.</span>
         </h1>
-        {demoMode && <span className="badge">Demo mode</span>}
+        {demoMode && (
+          <span className="badge" aria-label="Running in demo mode">
+            Demo mode
+          </span>
+        )}
       </header>
 
       <div className="stack">
@@ -245,15 +262,17 @@ export function App() {
                     ref={fileInputRef}
                     className="file-input-hidden"
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     multiple
                     capture="environment"
+                    aria-label="Upload receipt photos"
                     onChange={handleFileChange}
                   />
                   <div className="upload-row">
                     <button
                       type="button"
                       className="btn"
+                      aria-label="Add receipt photos"
                       onClick={() => fileInputRef.current?.click()}
                     >
                       Add receipts
@@ -279,6 +298,7 @@ export function App() {
                   <p className="card-label">2. Say or type what happened</p>
                   <textarea
                     className="transcript-box"
+                    aria-label="Describe the expense and who splits it"
                     placeholder="Example: Claim the fest dinner, split it with Sayan and Rishan, put the auto fare under travel"
                     value={transcript}
                     onChange={(e) => setTranscript(e.target.value)}
@@ -287,27 +307,44 @@ export function App() {
                     <button
                       type="button"
                       className={`btn ${listening ? "mic-btn-active" : ""}`}
+                      aria-label={listening ? "Stop voice recording" : "Start voice recording"}
+                      aria-pressed={listening}
                       onClick={handleMicToggle}
                     >
                       {listening ? "Stop listening" : "Use mic"}
                     </button>
                   </div>
-                  {speechNotice && <p className="notice-text">{speechNotice}</p>}
+                  {speechNotice && (
+                    <p className="notice-text" role="status">
+                      {speechNotice}
+                    </p>
+                  )}
                 </section>
 
-                <button type="button" className="btn btn-primary go-btn" onClick={handleGo}>
+                <button
+                  type="button"
+                  className="btn btn-primary go-btn"
+                  aria-label="Analyze receipts and build claim"
+                  onClick={handleGo}
+                >
                   Go
                 </button>
               </>
             )}
 
             {phase === "working" && (
-              <section className="card" role="status">
+              <section className="card" role="status" aria-live="polite">
                 <p className="card-label">Working</p>
-                <p className="card-message" style={{ marginBottom: 0 }}>
-                  <span className="spinner" aria-hidden="true" />
-                  Reading receipts and checking the math…
-                </p>
+                <ol className="progress-list">
+                  <li className={`progress-step ${progress.understand}`}>
+                    <span className="step-dot" aria-hidden="true" />
+                    <span>Reading receipts</span>
+                  </li>
+                  <li className={`progress-step ${progress.claimUi}`}>
+                    <span className="step-dot" aria-hidden="true" />
+                    <span>Checking totals and policy</span>
+                  </li>
+                </ol>
               </section>
             )}
 
@@ -323,6 +360,7 @@ export function App() {
                     type="button"
                     className="btn btn-primary"
                     disabled={submitting}
+                    aria-label="Confirm and submit claim"
                     onClick={handleConfirmSubmit}
                   >
                     {submitting ? "Submitting…" : "Confirm and submit"}
@@ -331,6 +369,7 @@ export function App() {
                     type="button"
                     className="btn"
                     disabled={submitting}
+                    aria-label="Start over"
                     onClick={handleStartOver}
                   >
                     Start over
@@ -342,11 +381,47 @@ export function App() {
             {phase === "done" && (
               <section className="card card-success" role="status">
                 <p className="card-label">Claim saved</p>
-                <p className="card-message">
-                  Saved as <span className="success-id">{savedId}</span> (excess handling:{" "}
-                  {selectedActions.meals_cap || "split"}).
-                </p>
-                <button type="button" className="btn btn-primary" onClick={handleStartOver}>
+                <div className="done-summary">
+                  <div className="metrics">
+                    <div className="metric">
+                      <div className="metric-label">Claim ID</div>
+                      <div className="metric-value success-id">{savedId}</div>
+                    </div>
+                    <div className="metric">
+                      <div className="metric-label">Total reimbursable</div>
+                      <div className="metric-value accent">
+                        Rs {claim?.reimbursable ?? "0.00"}
+                      </div>
+                    </div>
+                  </div>
+                  {transfers.length > 0 ? (
+                    <ul className="transfer-list" aria-label="Who pays whom">
+                      {transfers.map((t, index) => (
+                        <li
+                          key={`${t.from_person}-${t.to_person}-${index}`}
+                          className="transfer-row"
+                        >
+                          <span className="transfer-who">
+                            {t.from_person}
+                            <span className="transfer-arrow">→</span>
+                            {t.to_person}
+                          </span>
+                          <span className="transfer-amount">Rs {t.amount}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted" style={{ margin: 0 }}>
+                      No transfers needed.
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  aria-label="Start over"
+                  onClick={handleStartOver}
+                >
                   Start over
                 </button>
               </section>

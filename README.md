@@ -90,3 +90,18 @@ npm run build
 4. **1:15–1:35 — Confirm**: Click **Split excess**, then **Confirm and submit**. Show the saved claim ID (`backend/data/claims.json`).
 5. **1:35–2:00 — Gate failure (`DEMO_MODE=1 DEMO_SCENARIO=bad ./run.sh`)**: Re-run with the bad receipt (`printed_total: "1460.00"`). Click **Go** and show the warning `status_banner` rendered **first** because the arithmetic gate caught the mismatch without crashing.
 6. **Optional fallback check**: Open `http://localhost:5173/?dev=1` to show the `unknown_widget` card safely rendered as an `ErrorCard`.
+
+## Deploy
+
+- **Backend (container)**: Build and run [backend/Dockerfile](file:///home/anirban/projects/hisaab/hisaab/backend/Dockerfile). No secrets are baked into the image; public instances must run with `DEMO_MODE=1`.
+  ```bash
+  cd hisaab/backend
+  docker build -t hisaab-backend .
+  docker run -p 8000:8000 -e DEMO_MODE=1 -e CORS_ORIGINS=https://your-frontend.example.com hisaab-backend
+  ```
+- **Frontend (static build)**: Build `web/` with `VITE_API_URL` pointing to your deployed backend URL and serve `web/dist/` on any static host.
+  ```bash
+  cd hisaab/web
+  VITE_API_URL=https://your-backend.example.com npm run build
+  ```
+
