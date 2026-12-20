@@ -86,6 +86,8 @@ export function App() {
   const isDevPreview = new URLSearchParams(window.location.search).get("dev") === "1";
 
   const [phase, setPhase] = useState("idle"); // idle | working | resolve | done
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [progress, setProgress] = useState({ understand: "pending", claimUi: "pending" });
   const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState("");
@@ -172,6 +174,7 @@ export function App() {
     setFiles(picked);
     setPreviews(picked.map((f) => ({ name: f.name, url: URL.createObjectURL(f) })));
     setError("");
+    setHasStarted(true);
     addMessage(
       "user",
       `Attached ${picked.length} ${picked.length === 1 ? "receipt" : "receipts"} (${picked
@@ -224,6 +227,7 @@ export function App() {
   }
 
   async function runFlow(filesToSend, sentence, allowZeroImages = false) {
+    setHasStarted(true);
     setError("");
     const text = sentence.trim();
     if (filesToSend.length === 0 && !allowZeroImages) {
@@ -311,6 +315,21 @@ export function App() {
       return;
     }
     runFlow(files, DEMO_SENTENCE, demoMode);
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setIsDragging(false);
+    const dropped = Array.from(event.dataTransfer?.files || []).filter((file) =>
+      ["image/jpeg", "image/png", "image/webp"].includes(file.type)
+    );
+    if (!dropped.length) return;
+    revokeAllPreviews(previews);
+    setFiles(dropped);
+    setPreviews(dropped.map((file) => ({ name: file.name, url: URL.createObjectURL(file) })));
+    setHasStarted(true);
+    setError("");
+    addMessage("user", `Attached ${dropped.length} ${dropped.length === 1 ? "receipt" : "receipts"}.`);
   }
 
   function handleWhoOwesWhom() {
@@ -433,7 +452,7 @@ export function App() {
   }
 
   return (
-    <main className="app">
+    <main className={`app ${!hasStarted && phase === "idle" ? "app-landing" : ""}`}>
       <header className="header">
         <h1 className="brand">
           Hisaab<span className="brand-dot">.</span>
@@ -445,6 +464,48 @@ export function App() {
         )}
       </header>
 
+      {!hasStarted && phase === "idle" ? (
+        <section className="landing" aria-labelledby="landing-title">
+          <div className="hero-copy">
+            <p className="eyebrow">Expense claims, without the dashboard</p>
+            <h2 id="landing-title">Show it. Say it. <span>Settled.</span></h2>
+            <p className="hero-subline">Turn receipt photos and one sentence into a checked expense claim and a clear settlement.</p>
+          </div>
+          <div className="landing-actions">
+            <article
+              className={`landing-card upload-card ${isDragging ? "is-dragging" : ""}`}
+              onDragEnter={(event) => { event.preventDefault(); setIsDragging(true); }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setIsDragging(false); }}
+              onDrop={handleDrop}
+            >
+              <input ref={fileInputRef} className="file-input-hidden" type="file" accept="image/jpeg,image/png,image/webp" multiple capture="environment" aria-label="Upload receipt photos" onChange={handleFileChange} />
+              <span className="landing-icon" aria-hidden="true">↥</span>
+              <p className="card-label">Start with a receipt</p>
+              <h3>Add receipts</h3>
+              <p className="muted">Drop a photo here, or choose one from your device.</p>
+              <button type="button" className="btn btn-primary" onClick={() => fileInputRef.current?.click()}>Choose receipts</button>
+              <label className="landing-sentence-label" htmlFor="landing-sentence">Or describe the claim</label>
+              <textarea id="landing-sentence" className="composer-textarea" placeholder="Dinner with Sayan and Rishan…" value={transcript} onChange={(event) => setTranscript(event.target.value)} />
+              <button type="button" className="landing-text-submit" disabled={!transcript.trim()} onClick={handleSend}>Continue with sentence <span aria-hidden="true">→</span></button>
+            </article>
+            <article className="landing-card demo-card">
+              <span className="demo-label">Demo fixtures</span>
+              <span className="landing-icon demo-icon" aria-hidden="true">✦</span>
+              <p className="card-label">See the flow</p>
+              <h3>Try demo</h3>
+              <p className="muted">Explore synthetic dinner and travel receipts, a cap decision, and settlement.</p>
+              <button type="button" className="btn btn-secondary" onClick={handleTryDemo}>Load demo <span aria-hidden="true">→</span></button>
+            </article>
+          </div>
+          <div className="landing-principles">
+            <article><span>01</span><h3>Scan or say it</h3><p>Attach receipts and describe the claim in your own words.</p></article>
+            <article><span>02</span><h3>The gate checks the total</h3><p>Receipt items and taxes are checked against the printed total.</p></article>
+            <article><span>03</span><h3>Cap, split and settle</h3><p>Python applies the meals cap and calculates who owes whom.</p></article>
+          </div>
+          {error && <ErrorCard message={error} />}
+        </section>
+      ) : (
       <div className="workspace-grid">
         <section className="pane chat-pane" aria-label="Chat">
           <div className="chat-messages" aria-live="polite">
@@ -589,11 +650,11 @@ export function App() {
               <ol className="progress-list">
                 <li className={`progress-step ${progress.understand}`}>
                   <span className="step-dot" aria-hidden="true" />
-                  <span>Reading receipts</span>
+                  <span>Reading receipts</span><span className="skeleton-line" aria-hidden="true" />
                 </li>
                 <li className={`progress-step ${progress.claimUi}`}>
                   <span className="step-dot" aria-hidden="true" />
-                  <span>Checking totals and policy</span>
+                  <span>Checking totals and policy</span><span className="skeleton-line" aria-hidden="true" />
                 </li>
               </ol>
             </section>
@@ -690,6 +751,7 @@ export function App() {
           )}
         </section>
       </div>
+      )}
     </main>
   );
 }

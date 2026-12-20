@@ -21,3 +21,5 @@
 
 ## AI coding tools used during development
 - Antigravity (coding agent used to implement Phases 1–5 following `AGENTS.md` and `Hisaab_Master_Build_Prompt.md`).
+
+Visual design (colour tokens, layout and styling ideas) adapted from the teammate's earlier project Hisaab-personal, commit 6b9fea8. No code or logic copied.
