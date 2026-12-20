@@ -13,3 +13,9 @@ test1.png
 test2.png
 test3.png
 test4.png
+
+# Local application environment and dependencies
+hisaab-1.0-main/.env
+hisaab-1.0-main/.venv/
+hisaab-1.0-main/node_modules/
+hisaab-1.0-main/dist/
