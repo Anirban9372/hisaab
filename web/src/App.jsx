@@ -467,9 +467,9 @@ export function App() {
       {!hasStarted && phase === "idle" ? (
         <section className="landing" aria-labelledby="landing-title">
           <div className="hero-copy">
-            <p className="eyebrow">Expense claims, without the dashboard</p>
+            <p className="eyebrow">Hisaab / expense claims</p>
             <h2 id="landing-title">Show it. Say it. <span>Settled.</span></h2>
-            <p className="hero-subline">Turn receipt photos and one sentence into a checked expense claim and a clear settlement.</p>
+            <p className="hero-subline">A receipt photo and one sentence become a checked claim and a clear settlement.</p>
           </div>
           <div className="landing-actions">
             <article
@@ -480,7 +480,6 @@ export function App() {
               onDrop={handleDrop}
             >
               <input ref={fileInputRef} className="file-input-hidden" type="file" accept="image/jpeg,image/png,image/webp" multiple capture="environment" aria-label="Upload receipt photos" onChange={handleFileChange} />
-              <span className="landing-icon" aria-hidden="true">↥</span>
               <p className="card-label">Start with a receipt</p>
               <h3>Add receipts</h3>
               <p className="muted">Drop a photo here, or choose one from your device.</p>
@@ -491,7 +490,6 @@ export function App() {
             </article>
             <article className="landing-card demo-card">
               <span className="demo-label">Demo fixtures</span>
-              <span className="landing-icon demo-icon" aria-hidden="true">✦</span>
               <p className="card-label">See the flow</p>
               <h3>Try demo</h3>
               <p className="muted">Explore synthetic dinner and travel receipts, a cap decision, and settlement.</p>
