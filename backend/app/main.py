@@ -112,11 +112,17 @@ def meta():
 async def understand(
     request: Request,
     response: Response,
-    images: list[UploadFile] = File(...),
+    images: list[UploadFile] = File(default=[]),
     transcript: str = Form(""),
 ):
     client_ip = request.client.host if request.client else "unknown"
     _check_rate_limit(client_ip)
+
+    if len(images) == 0 and not is_demo_mode():
+        raise HTTPException(
+            status_code=400,
+            detail="At least one receipt image is required.",
+        )
 
     if len(images) > MAX_IMAGES:
         raise HTTPException(

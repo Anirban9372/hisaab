@@ -6,25 +6,17 @@ import { Render } from "./Render.jsx";
 const API_LABEL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const DEFAULT_CAP_PER_HEAD = "400";
 const MAX_IMAGE_DIM = 1600;
+const DEMO_SENTENCE =
+  "Claim the fest dinner, split it with Sayan and Rishan, put the auto fare under travel";
+
 const SOURCE_LABELS = {
   live: "Live scan",
   cache: "Cached scan",
   demo: "Demo fixtures",
 };
 
-function formatSplitSummary(transfers) {
-  if (!transfers.length) return "Excess split: no transfers needed";
-  const allSame =
-    transfers.length > 1 &&
-    transfers.every((t) => t.amount === transfers[0].amount && t.to_person === transfers[0].to_person);
-  if (allSame) {
-    const names = transfers.map((t) => t.from_person);
-    const joined =
-      names.length === 2 ? `${names[0]} and ${names[1]}` : names.join(", ");
-    return `Excess split: ${joined} owe Rs ${transfers[0].amount} each`;
-  }
-  const parts = transfers.map((t) => `${t.from_person} owes ${t.to_person} Rs ${t.amount}`);
-  return `Excess split: ${parts.join(", ")}`;
+function nowTime() {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 function friendlyError(err) {
@@ -33,6 +25,22 @@ function friendlyError(err) {
     return `Could not reach the backend at ${API_LABEL}. Make sure the server is running and try again.`;
   }
   return msg || "Something went wrong. Please try again.";
+}
+
+function formatSplitSummary(transfers) {
+  if (!transfers.length) return "Excess split: no transfers needed";
+  const allSame =
+    transfers.length > 1 &&
+    transfers.every(
+      (t) => t.amount === transfers[0].amount && t.to_person === transfers[0].to_person
+    );
+  if (allSame) {
+    const names = transfers.map((t) => t.from_person);
+    const joined = names.length === 2 ? `${names[0]} and ${names[1]}` : names.join(", ");
+    return `Excess split: ${joined} owe Rs ${transfers[0].amount} each`;
+  }
+  const parts = transfers.map((t) => `${t.from_person} owes ${t.to_person} Rs ${t.amount}`);
+  return `Excess split: ${parts.join(", ")}`;
 }
 
 async function downscaleImage(file) {
@@ -63,6 +71,17 @@ async function downscaleImage(file) {
   }
 }
 
+function initialMessages() {
+  return [
+    {
+      id: "welcome",
+      role: "assistant",
+      text: "Attach receipt photos and tell me what to claim, or tap Try demo.",
+      time: nowTime(),
+    },
+  ];
+}
+
 export function App() {
   const isDevPreview = new URLSearchParams(window.location.search).get("dev") === "1";
 
@@ -71,6 +90,7 @@ export function App() {
   const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState("");
 
+  const [messages, setMessages] = useState(initialMessages);
   const [files, setFiles] = useState([]);
   const [previews, setPreviews] = useState([]); // [{ name, url }]
   const [transcript, setTranscript] = useState("");
@@ -81,12 +101,14 @@ export function App() {
   const [cards, setCards] = useState([]);
   const [scanSource, setScanSource] = useState("");
   const [selectedActions, setSelectedActions] = useState({});
+  const [decisionMade, setDecisionMade] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [savedId, setSavedId] = useState("");
 
   const fileInputRef = useRef(null);
   const recognitionRef = useRef(null);
   const previewsRef = useRef([]);
+  const messagesEndRef = useRef(null);
 
   useEffect(() => {
     previewsRef.current = previews;
@@ -100,6 +122,10 @@ export function App() {
       recognitionRef.current?.stop?.();
     };
   }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, [messages]);
 
   useEffect(() => {
     getMeta()
@@ -120,6 +146,19 @@ export function App() {
       .catch((err) => setError(friendlyError(err)));
   }, [isDevPreview]);
 
+  function addMessage(role, text, checklist = null) {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role,
+        text,
+        checklist,
+        time: nowTime(),
+      },
+    ]);
+  }
+
   function revokeAllPreviews(list) {
     for (const p of list) {
       URL.revokeObjectURL(p.url);
@@ -133,6 +172,12 @@ export function App() {
     setFiles(picked);
     setPreviews(picked.map((f) => ({ name: f.name, url: URL.createObjectURL(f) })));
     setError("");
+    addMessage(
+      "user",
+      `Attached ${picked.length} ${picked.length === 1 ? "receipt" : "receipts"} (${picked
+        .map((f) => f.name)
+        .join(", ")}).`
+    );
   }
 
   function handleMicToggle() {
@@ -175,19 +220,26 @@ export function App() {
 
   function handleAction(field, action) {
     setSelectedActions((prev) => ({ ...prev, [field]: action }));
+    setDecisionMade(true);
   }
 
-  async function handleGo() {
+  async function runFlow(filesToSend, sentence, allowZeroImages = false) {
     setError("");
-    if (files.length === 0) {
+    const text = sentence.trim();
+    if (filesToSend.length === 0 && !allowZeroImages) {
+      addMessage("assistant", "Attach at least one receipt photo first, or use Demo mode.");
       setError("Add at least one receipt photo before continuing.");
       return;
     }
+
+    addMessage("user", text || "Process attached receipts");
+    setTranscript("");
     setPhase("working");
     setProgress({ understand: "active", claimUi: "pending" });
+
     try {
-      const scaledFiles = await Promise.all(files.map(downscaleImage));
-      const understood = await understand(scaledFiles, transcript.trim());
+      const scaledFiles = await Promise.all(filesToSend.map(downscaleImage));
+      const understood = await understand(scaledFiles, text);
       setProgress({ understand: "done", claimUi: "active" });
 
       const uiResponse = await claimUi({
@@ -204,20 +256,94 @@ export function App() {
         ? [{ component: "receipt_view", props: { image: firstPreview } }, ...serverCards]
         : serverCards;
 
-      setClaim(uiResponse.claim);
+      const nextClaim = uiResponse.claim;
+      const source = understood.source || "";
+      const receiptCount = Array.isArray(understood.receipts) ? understood.receipts.length : 0;
+      const warnings = Array.isArray(nextClaim?.gate_failures)
+        ? nextClaim.gate_failures.length
+        : 0;
+      const checklist = [
+        `Read ${receiptCount} ${receiptCount === 1 ? "receipt" : "receipts"}${
+          SOURCE_LABELS[source] ? ` (${SOURCE_LABELS[source]})` : ""
+        }`,
+        warnings > 0 ? `${warnings} ${warnings === 1 ? "warning" : "warnings"}` : "Totals match",
+      ];
+      if (nextClaim?.excess && Number(nextClaim.excess) > 0) {
+        checklist.push(`Meals Rs ${nextClaim.excess} over cap`);
+      }
+
+      setClaim(nextClaim);
       setCards(nextCards);
-      setScanSource(understood.source || "");
-      setSelectedActions(
-        uiResponse.claim?.excess && Number(uiResponse.claim.excess) > 0
-          ? { meals_cap: "split" }
-          : {}
-      );
+      setScanSource(source);
+      const hasExcess = Boolean(nextClaim?.excess && Number(nextClaim.excess) > 0);
+      setSelectedActions(hasExcess ? { meals_cap: "split" } : {});
+      setDecisionMade(!hasExcess);
       setPhase("resolve");
+      addMessage("assistant", "Prepared your claim in the workspace.", checklist);
     } catch (err) {
-      setError(friendlyError(err));
+      const msg = friendlyError(err);
+      setError(msg);
       setProgress({ understand: "pending", claimUi: "pending" });
       setPhase("idle");
+      addMessage("assistant", msg);
     }
+  }
+
+  function handleSend() {
+    if (phase === "working") return;
+    runFlow(files, transcript, demoMode);
+  }
+
+  function handleTextareaKeyDown(event) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      handleSend();
+    }
+  }
+
+  function handleTryDemo() {
+    if (phase === "working") return;
+    if (!demoMode && files.length === 0) {
+      addMessage(
+        "assistant",
+        "Demo mode is off on the backend. Attach a receipt photo or start the backend with DEMO_MODE=1."
+      );
+      return;
+    }
+    runFlow(files, DEMO_SENTENCE, demoMode);
+  }
+
+  function handleWhoOwesWhom() {
+    if (!claim) {
+      addMessage("assistant", "No claim yet. Add receipts or tap Try demo first.");
+      return;
+    }
+    if (selectedActions.meals_cap === "claim_all") {
+      addMessage(
+        "assistant",
+        `Full amount claimed. Excess Rs ${claim.excess} is flagged for approver review, so there are no split transfers.`
+      );
+      return;
+    }
+    const list = Array.isArray(claim.transfers) ? claim.transfers : [];
+    if (list.length === 0) {
+      addMessage("assistant", "No one owes anyone — there are no transfers.");
+      return;
+    }
+    const lines = list.map((t) => `${t.from_person} owes ${t.to_person} Rs ${t.amount}`);
+    addMessage("assistant", lines.join("\n"));
+  }
+
+  function handleWhatIsOverCap() {
+    if (!claim) {
+      addMessage("assistant", "No claim yet. Add receipts or tap Try demo first.");
+      return;
+    }
+    if (!claim.excess || Number(claim.excess) <= 0) {
+      addMessage("assistant", "Meals are within the cap (Rs 0.00 excess).");
+      return;
+    }
+    addMessage("assistant", `Meals are Rs ${claim.excess} over the cap.`);
   }
 
   async function handleConfirmSubmit() {
@@ -229,8 +355,11 @@ export function App() {
       const res = await confirmClaim({ claim, excess_handling: handling });
       setSavedId(res.id || "saved");
       setPhase("done");
+      addMessage("assistant", `Claim submitted and saved as ${res.id || "saved"}.`);
     } catch (err) {
-      setError(friendlyError(err));
+      const msg = friendlyError(err);
+      setError(msg);
+      addMessage("assistant", msg);
     } finally {
       setSubmitting(false);
     }
@@ -248,10 +377,12 @@ export function App() {
     setCards([]);
     setScanSource("");
     setSelectedActions({});
+    setDecisionMade(false);
     setSavedId("");
     setError("");
     setProgress({ understand: "pending", claimUi: "pending" });
     setPhase("idle");
+    addMessage("assistant", "Ready for a new claim. Attach receipts or tap Try demo.");
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -263,6 +394,43 @@ export function App() {
   const doneHandlingText = isClaimAll
     ? "Excess flagged for approver review"
     : formatSplitSummary(transfers);
+
+  let statusLabel = "Awaiting receipts";
+  let statusClass = "status-pill";
+  if (phase === "resolve") {
+    const hasConfirm = cards.some((c) => c.component === "confirm_card");
+    if (hasConfirm && !decisionMade) {
+      statusLabel = "Needs your decision";
+      statusClass = "status-pill decision";
+    } else {
+      statusLabel = "Ready to submit";
+      statusClass = "status-pill ready";
+    }
+  } else if (phase === "done") {
+    statusLabel = "Submitted";
+    statusClass = "status-pill submitted";
+  }
+
+  if (isDevPreview) {
+    return (
+      <main className="app app-dev">
+        <header className="header">
+          <h1 className="brand">
+            Hisaab<span className="brand-dot">.</span>
+          </h1>
+          {demoMode && (
+            <span className="badge" aria-label="Running in demo mode">
+              Demo mode
+            </span>
+          )}
+        </header>
+        <div className="stack">
+          {error && <ErrorCard message={error} />}
+          <Render cards={cards} onAction={handleAction} selectedActions={selectedActions} />
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="app">
@@ -277,203 +445,250 @@ export function App() {
         )}
       </header>
 
-      <div className="stack">
-        {error && <ErrorCard message={error} />}
-
-        {isDevPreview ? (
-          <Render cards={cards} onAction={handleAction} selectedActions={selectedActions} />
-        ) : (
-          <>
-            {phase === "idle" && (
-              <>
-                <section className="card">
-                  <p className="card-label">1. Receipt photos</p>
-                  <input
-                    ref={fileInputRef}
-                    className="file-input-hidden"
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    multiple
-                    capture="environment"
-                    aria-label="Upload receipt photos"
-                    onChange={handleFileChange}
-                  />
-                  <div className="upload-row">
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-label="Add receipt photos"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Add receipts
-                    </button>
-                    {files.length > 0 && (
-                      <span className="muted">
-                        {files.length} {files.length === 1 ? "photo" : "photos"} selected
-                      </span>
-                    )}
-                  </div>
-                  {previews.length > 0 && (
-                    <div className="thumb-grid">
-                      {previews.map((p, idx) => (
-                        <div key={`${p.name}-${idx}`} className="thumb">
-                          <img src={p.url} alt={`Receipt ${idx + 1}: ${p.name}`} />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section className="card">
-                  <p className="card-label">2. Say or type what happened</p>
-                  <textarea
-                    className="transcript-box"
-                    aria-label="Describe the expense and who splits it"
-                    placeholder="Example: Claim the fest dinner, split it with Sayan and Rishan, put the auto fare under travel"
-                    value={transcript}
-                    onChange={(e) => setTranscript(e.target.value)}
-                  />
-                  <div className="actions" style={{ marginTop: 12 }}>
-                    <button
-                      type="button"
-                      className={`btn ${listening ? "mic-btn-active" : ""}`}
-                      aria-label={listening ? "Stop voice recording" : "Start voice recording"}
-                      aria-pressed={listening}
-                      onClick={handleMicToggle}
-                    >
-                      {listening ? "Stop listening" : "Use mic"}
-                    </button>
-                  </div>
-                  {speechNotice && (
-                    <p className="notice-text" role="status">
-                      {speechNotice}
-                    </p>
-                  )}
-                </section>
-
-                <button
-                  type="button"
-                  className="btn btn-primary go-btn"
-                  aria-label="Analyze receipts and build claim"
-                  onClick={handleGo}
-                >
-                  Go
-                </button>
-              </>
-            )}
-
-            {phase === "working" && (
-              <section className="card" role="status" aria-live="polite">
-                <p className="card-label">Working</p>
-                <ol className="progress-list">
-                  <li className={`progress-step ${progress.understand}`}>
-                    <span className="step-dot" aria-hidden="true" />
-                    <span>Reading receipts</span>
-                  </li>
-                  <li className={`progress-step ${progress.claimUi}`}>
-                    <span className="step-dot" aria-hidden="true" />
-                    <span>Checking totals and policy</span>
-                  </li>
-                </ol>
-              </section>
-            )}
-
-            {phase === "resolve" && (
-              <>
-                {SOURCE_LABELS[scanSource] && (
-                  <div className="source-row">
-                    <span className="badge badge-source">{SOURCE_LABELS[scanSource]}</span>
-                  </div>
+      <div className="workspace-grid">
+        <section className="pane chat-pane" aria-label="Chat">
+          <div className="chat-messages" aria-live="polite">
+            {messages.map((m) => (
+              <article
+                key={m.id}
+                className={`bubble ${m.role === "user" ? "bubble-user" : "bubble-assistant"}`}
+              >
+                <p className="bubble-text">{m.text}</p>
+                {Array.isArray(m.checklist) && m.checklist.length > 0 && (
+                  <ul className="bubble-checklist">
+                    {m.checklist.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
                 )}
-                <Render
-                  cards={visibleCards}
-                  onAction={handleAction}
-                  selectedActions={selectedActions}
-                />
-                {isClaimAll && (
-                  <section className="card card-warning" role="status">
-                    <p className="card-message" style={{ marginBottom: 0 }}>
-                      Full amount claimed. Excess Rs {claim?.excess ?? "0.00"} flagged for approver
-                      review.
-                    </p>
-                  </section>
-                )}
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={submitting}
-                    aria-label="Confirm and submit claim"
-                    onClick={handleConfirmSubmit}
-                  >
-                    {submitting ? "Submitting…" : "Confirm and submit"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={submitting}
-                    aria-label="Start over"
-                    onClick={handleStartOver}
-                  >
-                    Start over
-                  </button>
-                </div>
-              </>
+                <p className="bubble-time">{m.time}</p>
+              </article>
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
+
+          <div className="chip-row" aria-label="Quick actions">
+            <button type="button" className="chip" onClick={handleTryDemo}>
+              Try demo
+            </button>
+            <button
+              type="button"
+              className="chip"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Add receipts
+            </button>
+            <button type="button" className="chip" onClick={handleWhoOwesWhom}>
+              Who owes whom?
+            </button>
+            <button type="button" className="chip" onClick={handleWhatIsOverCap}>
+              What is over the cap?
+            </button>
+          </div>
+
+          <div className="chat-composer">
+            <input
+              ref={fileInputRef}
+              className="file-input-hidden"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              capture="environment"
+              aria-label="Upload receipt photos"
+              onChange={handleFileChange}
+            />
+
+            {previews.length > 0 && (
+              <div className="thumb-grid" style={{ marginTop: 0 }}>
+                {previews.map((p, idx) => (
+                  <div key={`${p.name}-${idx}`} className="thumb">
+                    <img src={p.url} alt={`Receipt ${idx + 1}: ${p.name}`} />
+                  </div>
+                ))}
+              </div>
             )}
 
-            {phase === "done" && (
-              <section className="card card-success" role="status">
-                <p className="card-label">Claim saved</p>
-                <div className="done-summary">
-                  <div className="metrics">
-                    <div className="metric">
-                      <div className="metric-label">Claim ID</div>
-                      <div className="metric-value success-id">{savedId}</div>
-                    </div>
-                    <div className="metric">
-                      <div className="metric-label">Total reimbursable</div>
-                      <div className="metric-value accent">
-                        Rs {claim?.reimbursable ?? "0.00"}
-                      </div>
-                    </div>
-                  </div>
+            <div className="composer-input-row">
+              <textarea
+                className="composer-textarea"
+                aria-label="Describe the expense and who splits it"
+                placeholder="Type or use mic (Enter to send)…"
+                value={transcript}
+                onChange={(e) => setTranscript(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+              />
+            </div>
+
+            <div className="composer-controls">
+              <button
+                type="button"
+                className="btn btn-compact"
+                aria-label="Attach receipt photos"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Attach
+              </button>
+              <button
+                type="button"
+                className={`btn btn-compact ${listening ? "mic-btn-active" : ""}`}
+                aria-label={listening ? "Stop voice recording" : "Start voice recording"}
+                aria-pressed={listening}
+                onClick={handleMicToggle}
+              >
+                {listening ? "Stop mic" : "Mic"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-compact"
+                style={{ marginLeft: "auto" }}
+                disabled={phase === "working"}
+                aria-label="Send message and analyze receipts"
+                onClick={handleSend}
+              >
+                Send
+              </button>
+            </div>
+            {speechNotice && (
+              <p className="notice-text" role="status" style={{ marginTop: 0 }}>
+                {speechNotice}
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="pane workspace-pane" aria-label="Workspace">
+          <div className="workspace-strip">
+            <div className="workspace-strip-left">
+              <span className={statusClass}>{statusLabel}</span>
+              {claim?.reimbursable && (
+                <span className="strip-total">Reimbursable Rs {claim.reimbursable}</span>
+              )}
+            </div>
+            <div className="workspace-strip-right">
+              {SOURCE_LABELS[scanSource] && (
+                <span className="badge badge-source">{SOURCE_LABELS[scanSource]}</span>
+              )}
+            </div>
+          </div>
+
+          {error && <ErrorCard message={error} />}
+
+          {phase === "idle" && (
+            <section className="card">
+              <p className="card-label">Workspace</p>
+              <p className="card-message" style={{ marginBottom: 0 }}>
+                Attach receipt photos and send a sentence in the chat, or tap{" "}
+                <strong>Try demo</strong> to see a full claim and settlement.
+              </p>
+            </section>
+          )}
+
+          {phase === "working" && (
+            <section className="card" role="status" aria-live="polite">
+              <p className="card-label">Working</p>
+              <ol className="progress-list">
+                <li className={`progress-step ${progress.understand}`}>
+                  <span className="step-dot" aria-hidden="true" />
+                  <span>Reading receipts</span>
+                </li>
+                <li className={`progress-step ${progress.claimUi}`}>
+                  <span className="step-dot" aria-hidden="true" />
+                  <span>Checking totals and policy</span>
+                </li>
+              </ol>
+            </section>
+          )}
+
+          {phase === "resolve" && (
+            <>
+              <Render
+                cards={visibleCards}
+                onAction={handleAction}
+                selectedActions={selectedActions}
+              />
+              {isClaimAll && (
+                <section className="card card-warning" role="status">
                   <p className="card-message" style={{ marginBottom: 0 }}>
-                    {doneHandlingText}
+                    Full amount claimed. Excess Rs {claim?.excess ?? "0.00"} flagged for approver
+                    review.
                   </p>
-                  {!isClaimAll && transfers.length > 0 ? (
-                    <ul className="transfer-list" aria-label="Who pays whom">
-                      {transfers.map((t, index) => (
-                        <li
-                          key={`${t.from_person}-${t.to_person}-${index}`}
-                          className="transfer-row"
-                        >
-                          <span className="transfer-who">
-                            {t.from_person}
-                            <span className="transfer-arrow">→</span>
-                            {t.to_person}
-                          </span>
-                          <span className="transfer-amount">Rs {t.amount}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : !isClaimAll ? (
-                    <p className="muted" style={{ margin: 0 }}>
-                      No transfers needed.
-                    </p>
-                  ) : null}
-                </div>
+                </section>
+              )}
+              <div className="actions">
                 <button
                   type="button"
                   className="btn btn-primary"
+                  disabled={submitting}
+                  aria-label="Confirm and submit claim"
+                  onClick={handleConfirmSubmit}
+                >
+                  {submitting ? "Submitting…" : "Confirm and submit"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={submitting}
                   aria-label="Start over"
                   onClick={handleStartOver}
                 >
                   Start over
                 </button>
-              </section>
-            )}
-          </>
-        )}
+              </div>
+            </>
+          )}
+
+          {phase === "done" && (
+            <section className="card card-success" role="status">
+              <p className="card-label">Claim saved</p>
+              <div className="done-summary">
+                <div className="metrics">
+                  <div className="metric">
+                    <div className="metric-label">Claim ID</div>
+                    <div className="metric-value success-id">{savedId}</div>
+                  </div>
+                  <div className="metric">
+                    <div className="metric-label">Total reimbursable</div>
+                    <div className="metric-value accent">
+                      Rs {claim?.reimbursable ?? "0.00"}
+                    </div>
+                  </div>
+                </div>
+                <p className="card-message" style={{ marginBottom: 0 }}>
+                  {doneHandlingText}
+                </p>
+                {!isClaimAll && transfers.length > 0 ? (
+                  <ul className="transfer-list" aria-label="Who pays whom">
+                    {transfers.map((t, index) => (
+                      <li
+                        key={`${t.from_person}-${t.to_person}-${index}`}
+                        className="transfer-row"
+                      >
+                        <span className="transfer-who">
+                          {t.from_person}
+                          <span className="transfer-arrow">→</span>
+                          {t.to_person}
+                        </span>
+                        <span className="transfer-amount">Rs {t.amount}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : !isClaimAll ? (
+                  <p className="muted" style={{ margin: 0 }}>
+                    No transfers needed.
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                aria-label="Start over"
+                onClick={handleStartOver}
+              >
+                Start over
+              </button>
+            </section>
+          )}
+        </section>
       </div>
     </main>
   );
