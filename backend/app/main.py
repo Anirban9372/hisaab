@@ -12,9 +12,11 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, Response, Uploa
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from .allocation import allocate, format_paise
+from .assignments import parse_assignments
 from .llm import UnderstandResult, extract_with_source, is_demo_mode
 from .pipeline import build_claim
-from .schemas import Claim, PreviewRequest
+from .schemas import Claim, PreviewRequest, Receipt
 from .ui_planner import plan_cards
 
 load_dotenv()
@@ -59,6 +61,13 @@ app.add_middleware(
 class ConfirmRequest(BaseModel):
     claim: Claim
     excess_handling: Literal["split", "claim_all"]
+
+
+class AllocationRequest(BaseModel):
+    receipt: Receipt
+    people: list[str]
+    transcript: str = ""
+    assignments: dict[int, list[str]] | None = None
 
 
 def _check_rate_limit(client_ip: str) -> None:
@@ -166,3 +175,27 @@ def claim_ui(req: PreviewRequest):
 def claim_confirm(req: ConfirmRequest):
     claim_id = _save_claim(req, CLAIMS_PATH)
     return {"saved": True, "id": claim_id}
+
+
+@app.post("/allocate")
+def allocate_receipt(req: AllocationRequest):
+    try:
+        assignments = req.assignments
+        if assignments is None:
+            assignments = parse_assignments(req.receipt, req.people, req.transcript)
+        paise_rows = allocate(req.receipt, req.people, assignments)
+        rows = [
+            {
+                "person": row["person"],
+                "pre_tax": format_paise(row["pre_tax"]),
+                "tax": format_paise(row["tax"]),
+                "total": format_paise(row["total"]),
+            }
+            for row in paise_rows
+        ]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "assignments": {str(index): names for index, names in assignments.items()},
+        "cards": [{"component": "allocation_table", "props": {"rows": rows}}],
+    }

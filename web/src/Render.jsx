@@ -3,6 +3,7 @@ import { REGISTRY } from "./registry.js";
 
 const CARD_CAPTIONS = {
   status_banner: "The receipt total did not match its items.",
+  allocation_table: "Each item and its tax are assigned in exact paise.",
   confirm_card: "You are over the meals cap, so this needs your decision.",
   claim_summary: "Computed in exact paise after applying the meals cap.",
   settlement_list: "Minimal transfers so everyone settles up.",
