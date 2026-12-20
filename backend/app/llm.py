@@ -2,6 +2,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -103,14 +105,113 @@ def _detect_mime(data: bytes) -> str:
     return "image/jpeg"
 
 
+_ALLOWED_CATEGORIES = {"meals", "travel", "other"}
+_EXCLUDE_ME_RE = re.compile(r"\b(?:without|exclude|excluding|except|not)\s+me\b", re.IGNORECASE)
+_PAID_RE = re.compile(
+    r"\b(?:([A-Za-z][A-Za-z0-9_-]*)\s+paid|paid\s+by\s+([A-Za-z][A-Za-z0-9_-]*))\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_amount(value: Any) -> str:
+    """Strip currency symbols/commas/spaces and format as two-decimal Decimal string."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("Invalid money value")
+    cleaned = str(value).strip()
+    cleaned = re.sub(r"(?i)\b(?:rs\.?|inr)\b", "", cleaned)
+    cleaned = re.sub(r"[₹$€£,\s]", "", cleaned)
+    if not cleaned:
+        raise ValueError("Empty money value")
+    return f"{Decimal(cleaned).quantize(Decimal('0.01'))}"
+
+
+def _normalize_people(raw_people: Any, transcript: str) -> list[str]:
+    """Trim, merge case-insensitive duplicates keeping first spelling, and ensure 'me'."""
+    seen: dict[str, str] = {}
+    if isinstance(raw_people, list):
+        for entry in raw_people:
+            name = str(entry).strip()
+            if not name:
+                continue
+            key = name.casefold()
+            if key not in seen:
+                seen[key] = name
+
+    excludes_me = bool(_EXCLUDE_ME_RE.search(transcript or ""))
+    people = list(seen.values())
+    if not excludes_me and "me" not in seen:
+        people.insert(0, "me")
+    return people
+
+
+def _resolve_payer(people: list[str], transcript: str) -> str:
+    """Use the person named as paying in the transcript, otherwise 'me'."""
+    match = _PAID_RE.search(transcript or "")
+    if not match:
+        return "me"
+    candidate = (match.group(1) or match.group(2) or "").strip()
+    if not candidate or candidate.casefold() in {"i", "me"}:
+        return "me"
+    for person in people:
+        if person.casefold() == candidate.casefold():
+            return person
+    return candidate
+
+
+def _normalize_payload(payload: Any, transcript: str) -> dict[str, Any]:
+    """Normalize raw model JSON before Pydantic validation."""
+    if not isinstance(payload, dict):
+        raise ValueError("Model output must be a JSON object")
+
+    raw_receipts = payload.get("receipts")
+    if not isinstance(raw_receipts, list) or len(raw_receipts) == 0:
+        raise ValueError("Model returned zero receipts")
+
+    receipts: list[dict[str, Any]] = []
+    for raw_receipt in raw_receipts:
+        if not isinstance(raw_receipt, dict):
+            raise ValueError("Receipt entry must be an object")
+        raw_items = raw_receipt.get("items")
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            raise ValueError("Receipt has no items")
+
+        category = str(raw_receipt.get("category", "")).strip().lower()
+        if category not in _ALLOWED_CATEGORIES:
+            category = "other"
+
+        items = [
+            {
+                "name": str(item.get("name", "")).strip(),
+                "amount": _normalize_amount(item.get("amount")),
+            }
+            for item in raw_items
+        ]
+        taxes = [_normalize_amount(t) for t in (raw_receipt.get("taxes") or [])]
+
+        receipts.append(
+            {
+                "vendor": str(raw_receipt.get("vendor", "")).strip() or "Unknown",
+                "category": category,
+                "items": items,
+                "taxes": taxes,
+                "printed_total": _normalize_amount(raw_receipt.get("printed_total")),
+            }
+        )
+
+    people = _normalize_people(payload.get("people"), transcript)
+    payer = _resolve_payer(people, transcript)
+    return {"receipts": receipts, "people": people, "payer": payer}
+
+
 def _call_model(
     client: Any,
     model: str,
     image_bytes_list: list[bytes],
     prompt: str,
+    transcript: str,
     timeout_ms: int = 10_000,
 ) -> UnderstandResult:
-    """Run one multimodal Gemini request and validate the JSON response."""
+    """Run one multimodal Gemini request, normalize, and validate the JSON response."""
     contents: list[Any] = [
         types.Part.from_bytes(data=data, mime_type=_detect_mime(data))
         for data in image_bytes_list
@@ -128,7 +229,8 @@ def _call_model(
         config=config,
     )
     raw_text = response.text or ""
-    return UnderstandResult.model_validate_json(raw_text)
+    payload = _normalize_payload(json.loads(raw_text), transcript)
+    return UnderstandResult.model_validate(payload)
 
 
 def extract_with_source(
@@ -161,7 +263,7 @@ def extract_with_source(
     if client is not None:
         for attempt in range(2):
             try:
-                result = _call_model(client, model, image_bytes_list, prompt)
+                result = _call_model(client, model, image_bytes_list, prompt, transcript)
                 _write_cache(key, result)
                 return result, "live"
             except Exception as exc:
