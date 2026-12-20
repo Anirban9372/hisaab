@@ -155,7 +155,7 @@ def _resolve_payer(people: list[str], transcript: str) -> str:
     for person in people:
         if person.casefold() == candidate.casefold():
             return person
-    return candidate
+    return "me"
 
 
 def _normalize_payload(payload: Any, transcript: str) -> dict[str, Any]:

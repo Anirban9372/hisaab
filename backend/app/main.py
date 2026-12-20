@@ -71,7 +71,7 @@ class AllocationRequest(BaseModel):
 
 
 def _check_rate_limit(client_ip: str) -> None:
-    """Allow at most 10 /understand requests per minute per client IP."""
+    """Allow at most RATE_LIMIT_PER_MIN (default 10) /understand requests per minute per client IP."""
     now = time.monotonic()
     cutoff = now - RATE_LIMIT_WINDOW_SECONDS
     limit = _rate_limit_per_min()
@@ -83,6 +83,7 @@ def _check_rate_limit(client_ip: str) -> None:
             raise HTTPException(
                 status_code=429,
                 detail="Too many requests. Please wait a minute and try again.",
+                headers={"Retry-After": str(int(RATE_LIMIT_WINDOW_SECONDS))},
             )
         bucket.append(now)
 
