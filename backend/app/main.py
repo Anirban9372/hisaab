@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from .llm import UnderstandResult, extract, is_demo_mode
+from .llm import UnderstandResult, extract_with_source, is_demo_mode
 from .pipeline import build_claim
 from .schemas import Claim, PreviewRequest
 from .ui_planner import plan_cards
@@ -44,6 +44,7 @@ app.add_middleware(
     allow_origins=_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Hisaab-Source"],
 )
 
 
@@ -101,6 +102,7 @@ def meta():
 @app.post("/understand", response_model=UnderstandResult)
 async def understand(
     request: Request,
+    response: Response,
     images: list[UploadFile] = File(...),
     transcript: str = Form(""),
 ):
@@ -129,7 +131,8 @@ async def understand(
             )
         image_bytes_list.append(data)
 
-    result = extract(image_bytes_list, transcript)
+    result, source = extract_with_source(image_bytes_list, transcript)
+    response.headers["X-Hisaab-Source"] = source
     return result.model_dump(mode="json")
 
 

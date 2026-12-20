@@ -478,3 +478,14 @@ body {
     transition: none;
   }
 }
+
+.source-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.badge-source {
+  border-color: var(--border);
+  color: var(--text-muted);
+  background: var(--surface);
+}

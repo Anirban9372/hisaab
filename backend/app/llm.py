@@ -131,21 +131,17 @@ def _call_model(
     return UnderstandResult.model_validate_json(raw_text)
 
 
-def extract(
+def extract_with_source(
     image_bytes_list: list[bytes],
     transcript: str,
     client: Any | None = None,
-) -> UnderstandResult:
-    """Extract receipts, people, and payer from receipt images + one sentence.
+) -> tuple[UnderstandResult, str]:
+    """Extract receipts, people, and payer, returning (result, source).
 
-    Order:
-    1. DEMO_MODE=1 returns fixtures immediately with no network call.
-    2. Call Gemini (10 s timeout, one retry). Save valid output to disk cache.
-    3. On failure, fall back to disk cache (sha256 of images + prompt).
-    4. If no cache entry exists, fall back to DEMO fixtures.
+    source is one of "live", "cache", or "demo".
     """
     if is_demo_mode():
-        return demo_result()
+        return demo_result(), "demo"
 
     prompt = _build_prompt(transcript)
     key = _cache_key(image_bytes_list, prompt)
@@ -153,7 +149,7 @@ def extract(
     if is_cache_first():
         cached = _read_cache(key)
         if cached is not None:
-            return cached
+            return cached, "cache"
 
     model = os.getenv("GEMINI_MODEL", "").strip()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -161,18 +157,36 @@ def extract(
     if client is None and api_key and model:
         client = genai.Client(api_key=api_key)
 
+    live_failure_reason: str | None = None
     if client is not None:
         for attempt in range(2):
             try:
                 result = _call_model(client, model, image_bytes_list, prompt)
                 _write_cache(key, result)
-                return result
+                return result, "live"
             except Exception as exc:
                 # Never log image bytes or API keys.
-                logger.warning("Gemini extract attempt %d failed: %s", attempt + 1, type(exc).__name__)
+                live_failure_reason = type(exc).__name__
+                logger.warning("Gemini extract attempt %d failed: %s", attempt + 1, live_failure_reason)
+    elif not api_key or not model:
+        live_failure_reason = "missing_config"
 
     cached = _read_cache(key)
     if cached is not None:
-        return cached
+        if live_failure_reason:
+            logger.warning("Falling back to cache after live failure (%s)", live_failure_reason)
+        return cached, "cache"
 
-    return demo_result()
+    if live_failure_reason:
+        logger.warning("Falling back to demo after live failure (%s)", live_failure_reason)
+    return demo_result(), "demo"
+
+
+def extract(
+    image_bytes_list: list[bytes],
+    transcript: str,
+    client: Any | None = None,
+) -> UnderstandResult:
+    """Extract receipts, people, and payer from receipt images + one sentence."""
+    result, _ = extract_with_source(image_bytes_list, transcript, client=client)
+    return result

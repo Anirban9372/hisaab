@@ -6,6 +6,11 @@ import { Render } from "./Render.jsx";
 const API_LABEL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const DEFAULT_CAP_PER_HEAD = "400";
 const MAX_IMAGE_DIM = 1600;
+const SOURCE_LABELS = {
+  live: "Live scan",
+  cache: "Cached scan",
+  demo: "Demo fixtures",
+};
 
 function friendlyError(err) {
   const msg = err?.message || "";
@@ -59,6 +64,7 @@ export function App() {
 
   const [claim, setClaim] = useState(null);
   const [cards, setCards] = useState([]);
+  const [scanSource, setScanSource] = useState("");
   const [selectedActions, setSelectedActions] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [savedId, setSavedId] = useState("");
@@ -185,6 +191,7 @@ export function App() {
 
       setClaim(uiResponse.claim);
       setCards(nextCards);
+      setScanSource(understood.source || "");
       setSelectedActions(
         uiResponse.claim?.excess && Number(uiResponse.claim.excess) > 0
           ? { meals_cap: "split" }
@@ -224,6 +231,7 @@ export function App() {
     setSpeechNotice("");
     setClaim(null);
     setCards([]);
+    setScanSource("");
     setSelectedActions({});
     setSavedId("");
     setError("");
@@ -350,6 +358,11 @@ export function App() {
 
             {phase === "resolve" && (
               <>
+                {SOURCE_LABELS[scanSource] && (
+                  <div className="source-row">
+                    <span className="badge badge-source">{SOURCE_LABELS[scanSource]}</span>
+                  </div>
+                )}
                 <Render
                   cards={cards}
                   onAction={handleAction}

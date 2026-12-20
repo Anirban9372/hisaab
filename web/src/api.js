@@ -23,7 +23,9 @@ export async function understand(files, transcript) {
     method: "POST",
     body: form,
   });
-  return parseJson(response);
+  const data = await parseJson(response);
+  const source = response.headers.get("X-Hisaab-Source") || "";
+  return { ...data, source };
 }
 
 export async function claimUi(previewRequest) {
