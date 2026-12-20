@@ -57,7 +57,8 @@ def test_retry_then_cache_write(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "CACHE_DIR", tmp_path)
 
     fake = FakeClient([TimeoutError("slow"), SAMPLE_JSON])
-    result = llm.extract([b"receipt-bytes"], "Split coffee with Asha", client=fake)
+    result = llm.extract([b"receipt-bytes"],
+                         "Split coffee with Asha", client=fake)
     assert fake.models.calls == 2
     assert result.receipts[0].vendor == "Test Cafe"
     assert str(result.receipts[0].printed_total) == "126.00"
@@ -71,12 +72,15 @@ def test_cache_hit_when_model_fails(tmp_path, monkeypatch):
 
     # First call populates disk cache.
     ok_client = FakeClient([SAMPLE_JSON])
-    first = llm.extract([b"same-img"], "Split coffee with Asha", client=ok_client)
+    first = llm.extract(
+        [b"same-img"], "Split coffee with Asha", client=ok_client)
     assert first.receipts[0].vendor == "Test Cafe"
 
     # Second call fails both attempts and serves from cache.
-    failing_client = FakeClient([RuntimeError("down"), RuntimeError("still down")])
-    second = llm.extract([b"same-img"], "Split coffee with Asha", client=failing_client)
+    failing_client = FakeClient(
+        [RuntimeError("down"), RuntimeError("still down")])
+    second = llm.extract(
+        [b"same-img"], "Split coffee with Asha", client=failing_client)
     assert failing_client.models.calls == 2
     assert second.receipts[0].vendor == "Test Cafe"
     assert second.people == ["me", "Asha"]

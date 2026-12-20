@@ -12,6 +12,21 @@ const SOURCE_LABELS = {
   demo: "Demo fixtures",
 };
 
+function formatSplitSummary(transfers) {
+  if (!transfers.length) return "Excess split: no transfers needed";
+  const allSame =
+    transfers.length > 1 &&
+    transfers.every((t) => t.amount === transfers[0].amount && t.to_person === transfers[0].to_person);
+  if (allSame) {
+    const names = transfers.map((t) => t.from_person);
+    const joined =
+      names.length === 2 ? `${names[0]} and ${names[1]}` : names.join(", ");
+    return `Excess split: ${joined} owe Rs ${transfers[0].amount} each`;
+  }
+  const parts = transfers.map((t) => `${t.from_person} owes ${t.to_person} Rs ${t.amount}`);
+  return `Excess split: ${parts.join(", ")}`;
+}
+
 function friendlyError(err) {
   const msg = err?.message || "";
   if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(msg)) {
@@ -241,6 +256,13 @@ export function App() {
   }
 
   const transfers = Array.isArray(claim?.transfers) ? claim.transfers : [];
+  const isClaimAll = selectedActions.meals_cap === "claim_all";
+  const visibleCards = isClaimAll
+    ? cards.filter((c) => c.component !== "settlement_list")
+    : cards;
+  const doneHandlingText = isClaimAll
+    ? "Excess flagged for approver review"
+    : formatSplitSummary(transfers);
 
   return (
     <main className="app">
@@ -364,10 +386,18 @@ export function App() {
                   </div>
                 )}
                 <Render
-                  cards={cards}
+                  cards={visibleCards}
                   onAction={handleAction}
                   selectedActions={selectedActions}
                 />
+                {isClaimAll && (
+                  <section className="card card-warning" role="status">
+                    <p className="card-message" style={{ marginBottom: 0 }}>
+                      Full amount claimed. Excess Rs {claim?.excess ?? "0.00"} flagged for approver
+                      review.
+                    </p>
+                  </section>
+                )}
                 <div className="actions">
                   <button
                     type="button"
@@ -407,7 +437,10 @@ export function App() {
                       </div>
                     </div>
                   </div>
-                  {transfers.length > 0 ? (
+                  <p className="card-message" style={{ marginBottom: 0 }}>
+                    {doneHandlingText}
+                  </p>
+                  {!isClaimAll && transfers.length > 0 ? (
                     <ul className="transfer-list" aria-label="Who pays whom">
                       {transfers.map((t, index) => (
                         <li
@@ -423,11 +456,11 @@ export function App() {
                         </li>
                       ))}
                     </ul>
-                  ) : (
+                  ) : !isClaimAll ? (
                     <p className="muted" style={{ margin: 0 }}>
                       No transfers needed.
                     </p>
-                  )}
+                  ) : null}
                 </div>
                 <button
                   type="button"

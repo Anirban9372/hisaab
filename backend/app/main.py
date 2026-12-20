@@ -26,10 +26,18 @@ MAX_IMAGES = 5
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
-RATE_LIMIT_MAX_REQUESTS = 10
 RATE_LIMIT_WINDOW_SECONDS = 60.0
 _RATE_LOCK = threading.Lock()
 _REQUEST_LOG: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _rate_limit_per_min() -> int:
+    raw = os.getenv("RATE_LIMIT_PER_MIN", "10").strip()
+    try:
+        value = int(raw)
+        return value if value > 0 else 10
+    except ValueError:
+        return 10
 
 
 def _cors_origins() -> list[str]:
@@ -57,11 +65,12 @@ def _check_rate_limit(client_ip: str) -> None:
     """Allow at most 10 /understand requests per minute per client IP."""
     now = time.monotonic()
     cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+    limit = _rate_limit_per_min()
     with _RATE_LOCK:
         bucket = _REQUEST_LOG[client_ip]
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
-        if len(bucket) >= RATE_LIMIT_MAX_REQUESTS:
+        if len(bucket) >= limit:
             raise HTTPException(
                 status_code=429,
                 detail="Too many requests. Please wait a minute and try again.",
